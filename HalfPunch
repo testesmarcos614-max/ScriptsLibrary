@@ -1,0 +1,392 @@
+--[[
+	Half Punch — Mobile Buttons (Arceus X NEO)
+	Ícone flutuante -> painel com botões de função.
+	Sem Avellé, sem hooks frágeis. APIs básicas.
+]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+
+local PlaceId = 73547227876007
+if game.PlaceId ~= PlaceId then
+	warn("[HP] Wrong game.")
+	return
+end
+
+--// ============================================================
+--// ESTADO
+--// ============================================================
+local State = {
+	KillAura = false,
+	KillAuraRange = 12,
+	KillAuraCooldown = 0.15,
+	Fly = false,
+	FlySpeed = 50,
+	SpeedBoost = false,
+	SpeedMult = 1.8,
+	BlackFlash = false,
+	BlackFlashChance = 20,
+	RCT = false,
+	ESP = false,
+	NoClip = false,
+	BluePull = false,
+	RedPush = false,
+	Infinity = false,
+}
+
+--// ============================================================
+--// HELPERS
+--// ============================================================
+local function getChar() return LocalPlayer.Character end
+local function getHRP() local c = getChar(); return c and c:FindFirstChild("HumanoidRootPart") end
+local function getHum() local c = getChar(); return c and c:FindFirstChildOfClass("Humanoid") end
+
+local function getTargets(range)
+	local out = {}
+	local hrp = getHRP()
+	if not hrp then return out end
+	local myPos = hrp.Position
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer and p.Character then
+			local tHRP = p.Character:FindFirstChild("HumanoidRootPart")
+			local tHum = p.Character:FindFirstChildOfClass("Humanoid")
+			if tHRP and tHum and tHum.Health > 0 then
+				local d = (tHRP.Position - myPos).Magnitude
+				if d <= range then
+					table.insert(out, { plr = p, hrp = tHRP, hum = tHum, dist = d })
+				end
+			end
+		end
+	end
+	table.sort(out, function(a, b) return a.dist < b.dist end)
+	return out
+end
+
+--// ============================================================
+--// FUNÇÕES
+--// ============================================================
+
+--// Kill Aura (mouse1click)
+local function doPunch()
+	pcall(function()
+		if mouse1click then
+			mouse1click()
+		elseif VirtualUser and VirtualUser.Button1Down then
+			VirtualUser:Button1Down(Vector2.new(0.5, 0.5))
+			task.wait(0.03)
+			VirtualUser:Button1Up(Vector2.new(0.5, 0.5))
+		end
+	end)
+end
+
+task.spawn(function()
+	while true do
+		task.wait(0.05)
+		if State.KillAura then
+			local targets = getTargets(State.KillAuraRange)
+			if #targets > 0 then
+				doPunch()
+				task.wait(State.KillAuraCooldown)
+			end
+		end
+	end
+end)
+
+--// Fly
+local flyBV = nil
+local function setFly(on)
+	local hrp = getHRP()
+	if not hrp then return end
+	if on and not flyBV then
+		flyBV = Instance.new("BodyVelocity")
+		flyBV.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+		flyBV.Velocity = Vector3.zero
+		flyBV.Parent = hrp
+	elseif not on and flyBV then
+		flyBV:Destroy()
+		flyBV = nil
+	end
+end
+
+RunService.RenderStepped:Connect(function()
+	if State.Fly and flyBV then
+		local cam = workspace.CurrentCamera
+		local dir = Vector3.zero
+		if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir += cam.CFrame.LookVector end
+		if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir -= cam.CFrame.LookVector end
+		if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir -= cam.CFrame.RightVector end
+		if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
+		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
+		if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0, 1, 0) end
+		flyBV.Velocity = dir * State.FlySpeed
+	end
+end)
+
+--// Speed Boost
+task.spawn(function()
+	while true do
+		task.wait(0.2)
+		local hum = getHum()
+		if hum then
+			hum.WalkSpeed = State.SpeedBoost and (16 * State.SpeedMult) or 16
+		end
+	end
+end)
+
+--// Black Flash
+task.spawn(function()
+	while true do
+		task.wait(0.1)
+		if State.BlackFlash and State.KillAura then
+			if math.random(1, 100) <= State.BlackFlashChance then
+				local targets = getTargets(State.KillAuraRange)
+				if #targets > 0 then
+					local t = targets[1]
+					local hrp = getHRP()
+					if hrp then
+						pcall(function()
+							t.hrp.AssemblyLinearVelocity = t.hrp.AssemblyLinearVelocity + (t.hrp.Position - hrp.Position).Unit * 150
+						end)
+					end
+				end
+			end
+		end
+	end
+end)
+
+--// RCT
+task.spawn(function()
+	while true do
+		task.wait(0.2)
+		if State.RCT then
+			local hum = getHum()
+			if hum and hum.Health > 0 then
+				hum.Health = hum.MaxHealth
+			end
+		end
+	end
+end)
+
+--// ESP
+local espFolder = nil
+local function updateESP()
+	if not State.ESP then
+		if espFolder then espFolder:Destroy(); espFolder = nil end
+		return
+	end
+	if not espFolder then
+		espFolder = Instance.new("Folder")
+		espFolder.Name = "HP_ESP"
+		espFolder.Parent = workspace
+	end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer and p.Character then
+			local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+			if hrp then
+				local bill = espFolder:FindFirstChild(p.Name .. "_ESP")
+				if not bill then
+					bill = Instance.new("BillboardGui")
+					bill.Name = p.Name .. "_ESP"
+					bill.Size = UDim2.new(0, 100, 0, 30)
+					bill.AlwaysOnTop = true
+					bill.Parent = espFolder
+					local lbl = Instance.new("TextLabel")
+					lbl.Size = UDim2.new(1, 0, 1, 0)
+					lbl.BackgroundTransparency = 1
+					lbl.TextColor3 = Color3.fromRGB(255, 50, 50)
+					lbl.TextScaled = true
+					lbl.Text = p.Name
+					lbl.Parent = bill
+				end
+				bill.Adornee = hrp
+			end
+		end
+	end
+end
+
+task.spawn(function()
+	while true do
+		task.wait(0.5)
+		updateESP()
+	end
+end)
+
+--// No Clip
+RunService.Stepped:Connect(function()
+	if State.NoClip then
+		local c = getChar()
+		if c then
+			for _, part in ipairs(c:GetDescendants()) do
+				if part:IsA("BasePart") then part.CanCollide = false end
+			end
+		end
+	end
+end)
+
+--// Blue / Red / Infinity
+RunService.Heartbeat:Connect(function()
+	if State.BluePull then
+		local hrp = getHRP()
+		if hrp then
+			for _, t in ipairs(getTargets(30)) do
+				local dir = (hrp.Position - t.hrp.Position)
+				if dir.Magnitude > 0.1 then
+					t.hrp.AssemblyLinearVelocity = t.hrp.AssemblyLinearVelocity + dir.Unit * 100
+				end
+			end
+		end
+	end
+	if State.RedPush then
+		local hrp = getHRP()
+		if hrp then
+			for _, t in ipairs(getTargets(30)) do
+				local dir = (t.hrp.Position - hrp.Position)
+				if dir.Magnitude > 0.1 then
+					t.hrp.AssemblyLinearVelocity = t.hrp.AssemblyLinearVelocity + dir.Unit * 100
+				end
+			end
+		end
+	end
+	if State.Infinity then
+		local c = getChar()
+		if c then
+			for _, part in ipairs(c:GetDescendants()) do
+				if part:IsA("BasePart") then
+					part.AssemblyLinearVelocity = Vector3.zero
+				end
+			end
+		end
+	end
+end)
+
+--// ============================================================
+--// UI — ÍCONE FLUTUANTE + PAINEL
+--// ============================================================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "HP_MobileUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = gethui and gethui() or game:GetService("CoreGui")
+
+local Icon = Instance.new("ImageButton")
+Icon.Name = "HP_Icon"
+Icon.Size = UDim2.fromOffset(50, 50)
+Icon.Position = UDim2.new(0.05, 0, 0.5, 0)
+Icon.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
+Icon.BackgroundTransparency = 0.3
+Icon.Image = "rbxassetid://6035047409"
+Icon.ImageColor3 = Color3.fromRGB(255, 255, 255)
+Icon.Parent = ScreenGui
+local iconCorner = Instance.new("UICorner")
+iconCorner.CornerRadius = UDim.new(1, 0)
+iconCorner.Parent = Icon
+
+--// Arrastar ícone
+local dragging, dragStart, iconStart = false, nil, nil
+Icon.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = true
+		dragStart = input.Position
+		iconStart = Icon.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then dragging = false end
+		end)
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+		local delta = input.Position - dragStart
+		Icon.Position = UDim2.new(iconStart.X.Scale, iconStart.X.Offset + delta.X, iconStart.Y.Scale, iconStart.Y.Offset + delta.Y)
+	end
+end)
+
+--// Painel de botões
+local Panel = Instance.new("Frame")
+Panel.Name = "Panel"
+Panel.Size = UDim2.fromOffset(230, 420)
+Panel.Position = UDim2.new(0.05, 60, 0.5, -210)
+Panel.BackgroundColor3 = Color3.fromRGB(15, 15, 25)
+Panel.BackgroundTransparency = 0.15
+Panel.Visible = false
+Panel.Parent = ScreenGui
+local panelCorner = Instance.new("UICorner")
+panelCorner.CornerRadius = UDim.new(0, 8)
+panelCorner.Parent = Panel
+
+local panelTitle = Instance.new("TextLabel")
+panelTitle.Size = UDim2.new(1, 0, 0, 30)
+panelTitle.BackgroundTransparency = 1
+panelTitle.Text = "Half Punch Hub"
+panelTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+panelTitle.TextScaled = true
+panelTitle.Font = Enum.Font.GothamBold
+panelTitle.Parent = Panel
+
+local list = Instance.new("Frame")
+list.Size = UDim2.new(1, -10, 1, -40)
+list.Position = UDim2.fromOffset(5, 35)
+list.BackgroundTransparency = 1
+list.Parent = Panel
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 5)
+layout.Parent = list
+
+local buttons = {}
+
+local function makeButton(text, key, color)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 34)
+	btn.BackgroundColor3 = color or Color3.fromRGB(50, 120, 200)
+	btn.BackgroundTransparency = 0.5
+	btn.Text = text
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.TextScaled = true
+	btn.Font = Enum.Font.Gotham
+	btn.Parent = list
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = btn
+	table.insert(buttons, btn)
+
+	btn.MouseButton1Click:Connect(function()
+		if key == "Teleport" then
+			local targets = getTargets(500)
+			if #targets > 0 then
+				local hrp = getHRP()
+				if hrp then
+					hrp.CFrame = CFrame.new(targets[1].hrp.Position + Vector3.new(0, 0, 4))
+				end
+			end
+			return
+		end
+		State[key] = not State[key]
+		if key == "Fly" then setFly(State.Fly) end
+		btn.BackgroundTransparency = State[key] and 0.1 or 0.5
+	end)
+end
+
+makeButton("Kill Aura", "KillAura", Color3.fromRGB(200, 50, 50))
+makeButton("Fly", "Fly", Color3.fromRGB(50, 150, 200))
+makeButton("Speed Boost", "SpeedBoost", Color3.fromRGB(50, 200, 100))
+makeButton("Black Flash", "BlackFlash", Color3.fromRGB(255, 100, 0))
+makeButton("RCT (Cura)", "RCT", Color3.fromRGB(200, 100, 200))
+makeButton("ESP", "ESP", Color3.fromRGB(255, 50, 50))
+makeButton("No Clip", "NoClip", Color3.fromRGB(100, 100, 100))
+makeButton("Blue (Puxar)", "BluePull", Color3.fromRGB(50, 100, 255))
+makeButton("Red (Empurrar)", "RedPush", Color3.fromRGB(255, 50, 50))
+makeButton("Infinity", "Infinity", Color3.fromRGB(150, 50, 255))
+makeButton("Teleporte", "Teleport", Color3.fromRGB(100, 200, 255))
+
+--// Toggle do painel
+Icon.MouseButton1Click:Connect(function()
+	Panel.Visible = not Panel.Visible
+end)
+
+--// Reset ao morrer
+LocalPlayer.CharacterAdded:Connect(function()
+	State.KillAura = false
+	State.Fly = false
+	setFly(false)
+end)
